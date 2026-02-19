@@ -1,0 +1,49 @@
+{$DOMAIN:localhost} {
+	# Automatic HTTPS via Let's Encrypt (production)
+	# For localhost development, Caddy generates a self-signed cert
+
+	# Security headers
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# WebSocket upgrade support for real-time notifications
+	# Source WebSocket connections
+	@ws_source {
+		path /api/ws/source/*
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	reverse_proxy @ws_source scrivault:8080
+
+	# Newsroom WebSocket connections
+	@ws_newsroom {
+		path /api/ws/newsroom/*
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	reverse_proxy @ws_newsroom scrivault:8080
+
+	# API requests → Go server
+	reverse_proxy /api/* scrivault:8080
+	reverse_proxy /healthz scrivault:8080
+
+	# Everything else → SvelteKit Node server
+	reverse_proxy scrivault:3000
+
+	# Request size limit (50 MB for document uploads)
+	request_body {
+		max_size 50MB
+	}
+
+	# Access logging
+	log {
+		output stdout
+		format json
+	}
+}

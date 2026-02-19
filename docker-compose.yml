@@ -1,0 +1,87 @@
+# Scrivault — Production Deployment
+#
+# Usage:
+#   cp .env.example .env    # edit DOMAIN, POSTGRES_PASSWORD, JWT_SECRET
+#   docker compose up -d
+#
+# Caddy handles HTTPS automatically via Let's Encrypt.
+# DNS for your domain must point to this server before starting.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    depends_on:
+      scrivault:
+        condition: service_healthy
+    networks:
+      - scrivault
+
+  scrivault:
+    image: ghcr.io/scrivault/scrivault:0.1.0-alpha
+    restart: unless-stopped
+    expose:
+      - "8080"
+      - "3000"
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-scrivault}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-scrivault}?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (min 32 bytes)}
+      PORT: "8080"
+      ORIGIN: https://${DOMAIN}
+      ALLOWED_ORIGINS: https://${DOMAIN}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-10s}
+      MAX_REQUEST_BODY: ${MAX_REQUEST_BODY:-52428800}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - scrivault
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    expose:
+      - "5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-scrivault}
+      POSTGRES_USER: ${POSTGRES_USER:-scrivault}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scrivault}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - scrivault
+
+volumes:
+  pgdata:
+    driver: local
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local
+
+networks:
+  scrivault:
+    driver: bridge
